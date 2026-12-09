@@ -7,22 +7,35 @@ $^!n:: {
 
     DllCall("shell32\SHChangeNotify", "Int", 0x00002000, "UInt", 0x0005, "Ptr", StrPtr(filePath), "Ptr", 0)
 
-    if SelectAndVerifyNewFile(filePath) {
-        KeyWait "Ctrl", "T1"
-        KeyWait "Alt", "T1"
-        Sleep 80
-        Send "{F2}"
+    if (dir = A_Desktop) {
+        if SelectDesktopFileByListView(filePath) {
+            KeyWait "Ctrl", "T1"
+            KeyWait "Alt", "T1"
+            Sleep 120
+            Send "{F2}"
+        }
+    } else {
+        if SelectAndVerifyNewFile(filePath) {
+            KeyWait "Ctrl", "T1"
+            KeyWait "Alt", "T1"
+            Sleep 80
+            Send "{F2}"
+        }
     }
 }
 
 GetTargetFolder() {
-    if WinActive("ahk_class CabinetWClass") || WinActive("ahk_class ExploreWClass") {
+    if IsExplorerActive() {
         win := GetActiveExplorerWindow()
         if win {
             try return win.Document.Folder.Self.Path
         }
     }
     return A_Desktop
+}
+
+IsExplorerActive() {
+    return WinActive("ahk_class CabinetWClass") || WinActive("ahk_class ExploreWClass")
 }
 
 GetActiveExplorerWindow() {
@@ -50,6 +63,69 @@ GetActiveExplorerWindow() {
     return ""
 }
 
+GetDesktopListViewHwnd() {
+    for parentClass in ["Progman", "WorkerW"] {
+        try {
+            defView := ControlGetHwnd("SHELLDLL_DefView1", "ahk_class " parentClass)
+            if defView {
+                try {
+                    lv := ControlGetHwnd("SysListView321", "ahk_id " defView)
+                    if lv
+                        return lv
+                }
+                return defView
+            }
+        }
+    }
+    return 0
+}
+
+SelectDesktopFileByListView(filePath) {
+    SplitPath filePath, &targetName, , , &nameNoExt
+    lv := GetDesktopListViewHwnd()
+
+    ; 先尝试通过 Shell.Application 桌面视图选中
+    shell := ComObject("Shell.Application")
+    try {
+        deskWin := shell.Windows.FindWindowSW(0, 0, 8, &hwnd := 0, 1)
+        if deskWin {
+            Loop 15 {
+                try {
+                    item := deskWin.Document.Folder.ParseName(targetName)
+                    if item {
+                        deskWin.Document.SelectItem(item, 1 | 4 | 8 | 16)
+                        Sleep 40
+                        sel := deskWin.Document.SelectedItems()
+                        if (sel.Count = 1 && sel.Item(0).Name = targetName) {
+                            if lv
+                                ControlFocus lv
+                            return true
+                        }
+                    }
+                }
+                Sleep 30
+            }
+        }
+    }
+
+    ; 退回方案：聚焦桌面列表视图并通过首字母定位选中新图标
+    if lv {
+        WinActivate "ahk_class Progman"
+        ControlFocus lv
+        KeyWait "Ctrl", "T1"
+        KeyWait "Alt", "T1"
+        Sleep 100
+        ; 桌面默认首字为“新”，发送“新”可快速跳到新建文本文档
+        firstChar := SubStr(targetName, 1, 1)
+        if (firstChar != "") {
+            SendText firstChar
+            Sleep 120
+            return true
+        }
+    }
+    return false
+}
+
 GetUniqueTxtPath(dir) {
     base := dir "\新建文本文档.txt"
     if !FileExist(base)
@@ -62,7 +138,7 @@ GetUniqueTxtPath(dir) {
 }
 
 SelectAndVerifyNewFile(filePath) {
-    if !WinActive("ahk_class CabinetWClass") && !WinActive("ahk_class ExploreWClass")
+    if !IsExplorerActive()
         return false
 
     win := GetActiveExplorerWindow()
